@@ -1,0 +1,54 @@
+[package]
+name = "waiting-room"
+version = "0.6.0"
+edition = "2021"
+build = "build.rs"
+
+[features]
+demo = []
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bincode = "1"
+socket2 = { version = "0.5", features = ["all"] }
+if-addrs = "0.13"
+dirs = "5"
+hound = "3"
+cpal = "0.15"
+opus = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+nnnoiseless = { version = "0.5.2", default-features = false }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2.21"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
+
+[target.'cfg(not(windows))'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# redimensionar/decodificar imagens com otimização de velocidade
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.nnnoiseless]
+opt-level = 3
+[profile.release.package.rustfft]
+opt-level = 3

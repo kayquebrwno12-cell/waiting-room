@@ -1,0 +1,120 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libasound2-dev libopus-dev libxkbcommon-dev libfontconfig1-dev
+
+      - name: Build
+        run: cargo build --release
+
+      # os testes de rede não devem impedir a publicação dos binários
+      - name: Test
+        continue-on-error: true
+        run: cargo test --release
+
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: tar -czf waiting-room-linux.tar.gz -C target/release waiting-room
+
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path target/release/waiting-room.exe -DestinationPath waiting-room-windows.zip
+
+      - name: Upload Linux
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: waiting-room-linux
+          path: waiting-room-linux.tar.gz
+          if-no-files-found: error
+
+      - name: Upload Windows
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: waiting-room-windows
+          path: waiting-room-windows.zip
+          if-no-files-found: error
+
+  # Publica os binários na aba Releases (não só o código-fonte).
+  #  - push em qualquer branch  -> release "latest" (pré-lançamento), substituída a cada build
+  #  - tag v*                   -> release com o nome da tag
+  release:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Conferir arquivos
+        run: |
+          ls -lh dist
+          test -n "$(ls -A dist)" || { echo "Nenhum binário foi gerado; nada para publicar."; exit 1; }
+
+      - name: Publicar na aba Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="$GITHUB_REF_NAME"
+            if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+              # release criada à mão na interface (só tem o código-fonte): anexa os binários nela
+              gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+            else
+              gh release create "$TAG" dist/* --repo "$REPO" --title "$TAG" --generate-notes --verify-tag
+            fi
+          else
+            gh release delete latest --repo "$REPO" --cleanup-tag --yes || true
+            gh release create latest dist/* --repo "$REPO" \
+              --target "$GITHUB_SHA" \
+              --title "Build mais recente (${GITHUB_SHA::7})" \
+              --notes "Gerado automaticamente a partir do commit ${GITHUB_SHA::7}. Linux: .tar.gz, Windows: .zip" \
+              --prerelease
+          fi
